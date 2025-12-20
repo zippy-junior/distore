@@ -1,6 +1,6 @@
 use std::{any::Any, collections::HashMap, fmt::Debug, io::{Read, Write}, net::{self, TcpStream}, sync::Mutex};
 
-use crate::{peer::tcp::TcpPeer, transport::{Transport, handshake::{HandshakeHandler, NoOpHandshakeHandler, TcpHandshakeHandler}}};
+use crate::{encoding::decoder::Decoder, peer::tcp::TcpPeer, transport::{Transport, handshake::{HandshakeHandler, NoOpHandshakeHandler, TcpHandshakeHandler}}};
 use std::sync::Arc;
 
 pub struct Tcp;
@@ -9,6 +9,7 @@ pub struct TcpTransport {
     listen_address: String,
     listener: Option<net::TcpListener>,
     handshake: Arc<dyn HandshakeHandler>,
+    // decoder: Arc<dyn Decoder>,
 
     peers: Arc<Mutex<HashMap<net::SocketAddr, TcpPeer>>>
 }
@@ -67,9 +68,8 @@ impl TcpTransport {
         )?;
         for stream in listener.incoming() {
             match stream {
-                Ok(mut s) => {
+                Ok(s) => {
                     let transport_clone = Arc::clone(self);
-                    transport_clone.handshake.handle(&mut s)?;
                     std::thread::spawn(move || {
                         transport_clone.handle_conn(s);
                     });
@@ -81,9 +81,39 @@ impl TcpTransport {
         }
         Ok(())
     }
-    fn handle_conn(self: &Arc<Self>, stream: TcpStream) {
-        let peer = TcpPeer::new(stream, true)
-        .start();
+    fn handle_conn(self: &Arc<Self>, stream: TcpStream) -> std::io::Result<()> {
+        let stream_ref = Arc::new(stream);
+        let peer = TcpPeer::new(stream_ref.clone(), true);
+        let mut conn = Arc::as_ref(&stream_ref);
+        // TODO Remove unwrap
+        let peer_addr = peer.get_peer_addr().unwrap();
+        if let Err(e) = self.handshake.handle(stream_ref.clone()) {
+            println!("Error on handhake: {}", e);
+            stream_ref.shutdown(net::Shutdown::Both).expect("shutdown call failed");
+        }
+        let mut buffer = [0; 5];
+        // Keep reading until client disconnects
+        loop {
+            match conn.read(&mut buffer) {
+                Ok(0) => {
+                    // Connection closed by client
+                    println!("Connection closed by {}", peer_addr);
+                    return Ok(());
+                }
+                Ok(size) => {
+                    println!("Received {} bytes from {}", size, peer_addr);
+                    
+                    // Echo back
+                    if let Err(e) = conn.write_all(&buffer[..size]) {
+                        eprintln!("Error writing to {}: {}", peer_addr, e);
+                        return Err(e);
+                    }
+                }
+                Err(e) => {
+                    return Err(e);
+                }
+            }
+        }
     }
 }
 

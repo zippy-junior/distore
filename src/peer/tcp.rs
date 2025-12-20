@@ -1,54 +1,28 @@
-use std::{io::{Read, Write}, net::{self, TcpStream}};
+use std::{io::{Read, Write}, net::{self, TcpStream}, sync::Arc};
 
 pub struct Tcp;
 
 
 #[derive(Debug)]
 pub struct TcpPeer {
-    conn: TcpStream,
+    conn: Arc<TcpStream>,
     outbound: bool
 }
 
 impl TcpPeer {
-    pub fn new(conn: TcpStream, outbound: bool) -> Self{
+    pub fn new(conn: Arc<TcpStream>, outbound: bool) -> Self{
         Self {
             conn: conn,
             outbound: outbound
         }
     }
+    pub fn get_peer_addr(&self) -> std::io::Result<String> {
+        let peer_addr = self.conn.peer_addr()?.to_string();
+        Ok(peer_addr)
+    }
     pub fn start(&mut self) -> std::io::Result<()> {
-        let peer_addr = match self.conn.peer_addr() {
-            Ok(addr) => addr.to_string(),
-            Err(_) => "unknown".to_string(),
-        };
-
-        println!("Handling connection from: {}", peer_addr);
-        
-        // Echo back data to keep connection alive
-        let mut buffer = [0; 1024];
-        
-        // Keep reading until client disconnects
-        loop {
-            match self.conn.read(&mut buffer) {
-                Ok(0) => {
-                    // Connection closed by client
-                    println!("Connection closed by {}", peer_addr);
-                    return Ok(());
-                }
-                Ok(size) => {
-                    println!("Received {} bytes from {}", size, peer_addr);
-                    
-                    // Echo back
-                    if let Err(e) = self.conn.write_all(&buffer[..size]) {
-                        eprintln!("Error writing to {}: {}", peer_addr, e);
-                        return Err(e);
-                    }
-                }
-                Err(e) => {
-                    return Err(e);
-                }
-            }
-        }
+        println!("Handling connection from: {}", self.get_peer_addr()?);
+        Ok(())
     }
 }
 
